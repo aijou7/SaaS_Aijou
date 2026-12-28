@@ -25,6 +25,7 @@ export type MetaWhatsAppTemplate = {
   title: string | null;
   body: string;
   headerImageUrl: string | null;
+  headerFormat: string | null;
   status: WhatsAppTemplateStatus;
   rejectionReason: string | null;
   createdAt: string;
@@ -420,6 +421,7 @@ function toMetaTemplate(value: unknown): MetaWhatsAppTemplate | null {
   const header = components.find(
     (component) => component.type === "HEADER" && component.format === "TEXT",
   );
+  const headerComponent = components.find((component) => component.type === "HEADER");
   const body = components.find((component) => component.type === "BODY");
   const languageCode = readText(record.language, 32) ?? "id";
   const providerId = readText(record.id, 160) ?? `${name}:${languageCode}`;
@@ -432,6 +434,7 @@ function toMetaTemplate(value: unknown): MetaWhatsAppTemplate | null {
     title: header?.text ?? null,
     body: body?.text ?? "Template Meta tanpa isi body yang terbaca.",
     headerImageUrl: null,
+    headerFormat: headerComponent?.format ?? null,
     status: mapStatus(record.status),
     rejectionReason: readText(record.rejected_reason, 500),
     createdAt: "Meta",

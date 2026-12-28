@@ -24,6 +24,7 @@ test("broadcast requires current opt-in and rejects opted-out contacts", async (
     isMarketingContactEligible,
     isMarketingContactSendable,
     isMetaBroadcastThrottleError,
+    shouldReleaseBroadcastClaim,
     parseBroadcastAudience,
     shouldReactivateBroadcastConversation,
   } = await import("@/server/operations/broadcasts");
@@ -36,6 +37,10 @@ test("broadcast requires current opt-in and rejects opted-out contacts", async (
   assert.equal(isMarketingContactSendable({ phoneNumber: "628123", marketingOptInAt: optIn, marketingOptOutAt: null, lastContactedAt: null }, now), true);
   assert.equal(isMetaBroadcastThrottleError("131048"), true);
   assert.equal(isMetaBroadcastThrottleError("131026"), false);
+  assert.equal(shouldReleaseBroadcastClaim("whatsapp_graph_api_rejected"), true);
+  assert.equal(shouldReleaseBroadcastClaim("whatsapp_request_timeout"), false);
+  assert.equal(shouldReleaseBroadcastClaim("whatsapp_network_error"), false);
+  assert.equal(shouldReleaseBroadcastClaim("whatsapp_provider_message_id_missing"), false);
   assert.equal(parseBroadcastAudience("all_opt_in"), "all_opt_in");
   assert.equal(parseBroadcastAudience("unexpected"), "manual");
   assert.equal(shouldReactivateBroadcastConversation("HUMAN_NEEDED", "handoff_request"), true);

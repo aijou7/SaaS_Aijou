@@ -1,8 +1,10 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { getSession } from "@/lib/session";
 import { createBroadcast, pauseBroadcast, startBroadcast } from "@/server/operations/broadcasts";
+import { wakeAndDrainJobs } from "@/server/jobs/durable-wakeup";
 
 function broadcastErrorMessage(error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : "";
@@ -40,6 +42,13 @@ export async function startBroadcastAction(formData: FormData) {
   } catch (error) {
     redirectWithError(broadcastErrorMessage(error, "Broadcast belum bisa dimulai. Periksa koneksi WhatsApp dan status penerima."));
   }
+  after(async () => {
+    try {
+      await wakeAndDrainJobs(1);
+    } catch {
+      console.error("broadcast_worker_wakeup_failed");
+    }
+  });
   revalidatePath("/broadcasts");
   redirect("/broadcasts?started=1");
 }

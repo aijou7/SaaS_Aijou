@@ -18,6 +18,7 @@ import {
 } from "@/server/whatsapp/templates";
 import { requireWorkspaceAccess } from "@/server/workspace-access";
 import { assertWorkspaceFeature, getWorkspaceEntitlements } from "@/server/subscriptions/subscriptions";
+import { dispatchDurableJobWakeup } from "@/server/jobs/durable-wakeup";
 
 export const broadcastJobType = "WHATSAPP_BROADCAST";
 const batchSize = 10;
@@ -73,6 +74,12 @@ export function isMetaBroadcastThrottleError(errorCode: string | null | undefine
   return Boolean(errorCode && metaThrottleErrorCodes.has(errorCode));
 }
 
+export function shouldReleaseBroadcastClaim(reason: string | undefined) {
+  // A timeout or missing provider ID can mean the message was accepted.
+  return reason !== "whatsapp_request_timeout" && reason !== "whatsapp_network_error" &&
+    reason !== "whatsapp_provider_message_id_missing";
+}
+
 export function parseBroadcastAudience(value: FormDataEntryValue | null) {
   if (value === "all_opt_in") return "all_opt_in" as const;
   if (value === "recent_chat_consent") return "recent_chat_consent" as const;
@@ -120,6 +127,11 @@ export async function getBroadcastsPage(userId: string) {
     prisma.whatsAppSettings.findUnique({ where: { businessId: access.businessId }, select: { isActive: true, phoneNumberId: true } }),
     listApprovedMetaWhatsAppTemplateOptions(access.businessId),
   ]);
+  const failures = campaigns.length ? await prisma.broadcastRecipient.groupBy({
+    by: ["campaignId", "status", "errorCode"],
+    where: { campaignId: { in: campaigns.map((campaign) => campaign.id) }, status: { in: [BroadcastRecipientStatus.FAILED, BroadcastRecipientStatus.SKIPPED] } },
+    _count: { _all: true },
+  }) : [];
   return {
     businessName: access.businessName,
     campaigns,
@@ -129,6 +141,7 @@ export async function getBroadcastsPage(userId: string) {
     whatsAppReady: Boolean(whatsApp?.isActive && whatsApp.phoneNumberId),
     templates: approvedTemplates.templates,
     templateError: approvedTemplates.error,
+    failures,
   };
 }
 
@@ -458,6 +471,15 @@ export async function processBroadcastJob(businessId: string, payload: Prisma.Js
   const approvedTemplate = campaign.kind === BroadcastKind.MARKETING
     ? await requireApprovedMetaWhatsAppTemplate(businessId, campaign.templateName, campaign.languageCode)
     : null;
+  if (approvedTemplate?.headerFormat === "IMAGE" && !approvedTemplate.headerImageUrl) {
+    await prisma.broadcastRecipient.updateMany({
+      where: { campaignId, status: BroadcastRecipientStatus.PENDING },
+      data: { status: BroadcastRecipientStatus.FAILED, errorCode: "whatsapp_template_image_missing" },
+    });
+    const failedCount = await prisma.broadcastRecipient.count({ where: { campaignId, status: BroadcastRecipientStatus.FAILED } });
+    await prisma.broadcastCampaign.update({ where: { id: campaignId }, data: { status: BroadcastStatus.FAILED, failedCount } });
+    return;
+  }
   let throttledByMeta = false;
   for (const recipient of recipients) {
     const contact = recipient.contact;
@@ -514,6 +536,7 @@ export async function processBroadcastJob(businessId: string, payload: Prisma.Js
       continue;
     }
 
+    const broadcastSentAt = new Date();
     const claimed = await prisma.contact.updateMany({
       where: {
         id: recipient.contactId,
@@ -521,14 +544,13 @@ export async function processBroadcastJob(businessId: string, payload: Prisma.Js
         marketingOptOutAt: contact.marketingOptOutAt,
         lastContactedAt: contact.lastContactedAt,
       },
-      data: { lastContactedAt: new Date() },
+      data: { lastContactedAt: broadcastSentAt },
     });
     if (claimed.count !== 1) {
       await prisma.broadcastRecipient.update({ where: { id: recipient.id }, data: { status: BroadcastRecipientStatus.SKIPPED, errorCode: "marketing_recipient_changed" } });
       continue;
     }
 
-    const broadcastSentAt = new Date();
     const delivery = await sendWhatsAppTemplateMessage({
       businessId,
       to: recipient.phoneNumber,
@@ -544,6 +566,12 @@ export async function processBroadcastJob(businessId: string, payload: Prisma.Js
         ? { status: BroadcastRecipientStatus.SENT, providerMessageId: delivery.providerMessageId, sentAt: new Date(), errorCode: null }
         : { status: BroadcastRecipientStatus.FAILED, errorCode: failureCode },
     });
+    if (!delivery.sent && shouldReleaseBroadcastClaim(delivery.reason)) {
+      await prisma.contact.updateMany({
+        where: { id: recipient.contactId, lastContactedAt: broadcastSentAt },
+        data: { lastContactedAt: contact.lastContactedAt },
+      });
+    }
     if (!delivery.sent && isMetaBroadcastThrottleError(delivery.providerErrorCode)) {
       throttledByMeta = true;
       break;
@@ -580,6 +608,10 @@ export async function processBroadcastJob(businessId: string, payload: Prisma.Js
       },
     }),
   ]);
+  const wake = await dispatchDurableJobWakeup({ delaySeconds: 5 });
+  if (wake.configured && !wake.dispatched) {
+    console.error("broadcast_job_wakeup_failed", { campaignId, reason: wake.reason });
+  }
 }
 
 async function storeConsentRequestMessage(params: {
