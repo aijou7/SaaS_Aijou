@@ -87,12 +87,19 @@ export function ChatMessageThread(props: {
           ) : null}
           {message.messageBody ? <p>{message.messageBody}</p> : null}
           {!['CUSTOMER', 'SYSTEM'].includes(message.senderType) ? (
+            <div className="message-delivery-info">
             <span
               className={['FAILED', 'UNKNOWN'].includes(message.deliveryStatus) ? "message-delivery failed" : "message-delivery"}
               title={message.deliveryError ?? undefined}
             >
               {deliveryLabel(message.deliveryStatus)}
             </span>
+            {['FAILED', 'UNKNOWN'].includes(message.deliveryStatus) ? (
+              <span className="message-delivery-reason">
+                {message.deliveryError ?? "Alasan belum tersedia. Meta belum mengirim detail kegagalan."}
+              </span>
+            ) : null}
+            </div>
           ) : null}
         </div>
       ))}

@@ -8190,6 +8190,18 @@ sup {
   color: #b33a2e;
 }
 
+.message-delivery-reason {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.chat-bubble.owner .message-delivery.failed,
+.chat-bubble.owner .message-delivery-reason {
+  color: #fff;
+}
+
 .whatsapp-template-panel {
   background: #f8faf9;
   border: 1px solid var(--line, #dfe5e1);

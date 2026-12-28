@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { whatsappDeliveryFeedback } from "@/lib/whatsapp-delivery-feedback";
 import { after } from "next/server";
 import {
   buildCustomerServiceReplyAi,
@@ -312,6 +313,7 @@ export async function getConversationDetailForBusiness(
           intent: true,
           deliveryStatus: true,
           deliveryError: true,
+          rawPayload: true,
           deliveredAt: true,
           mediaFileId: true,
           mediaFile: {
@@ -433,7 +435,7 @@ export async function getConversationDetailForBusiness(
       messageBody: message.messageBody ?? "",
       intent: message.intent,
       deliveryStatus: message.deliveryStatus,
-      deliveryError: message.deliveryError,
+      deliveryError: whatsappDeliveryFeedback(message.deliveryError, message.rawPayload),
       deliveredAt: message.deliveredAt?.toISOString() ?? null,
       media: message.mediaFileId
         ? {
